@@ -45,6 +45,17 @@ export class StorageService {
     return data.publicUrl;
   }
 
+  /** Lightweight read against the storage bucket, used by the keepalive endpoint to register Supabase API activity. */
+  async ping(): Promise<void> {
+    if (!this.client) {
+      throw new Error('Image storage is not configured');
+    }
+    const { error } = await this.client.storage.from(this.bucket).list('', { limit: 1 });
+    if (error) {
+      throw new Error(error.message);
+    }
+  }
+
   /** Uploads a browser-submitted file buffer (e.g. from the dashboard's deal item form) and returns its public URL. */
   async uploadBuffer(buffer: Buffer, path: string, contentType: string): Promise<string> {
     if (!this.client) {
