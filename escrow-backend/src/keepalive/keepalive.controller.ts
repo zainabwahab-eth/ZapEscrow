@@ -1,49 +1,22 @@
-import {
-  Controller,
-  Get,
-  Headers,
-  HttpCode,
-  HttpStatus,
-  ServiceUnavailableException,
-  UnauthorizedException,
-} from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { timingSafeEqual } from 'crypto';
+import { Controller, Get, HttpCode, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { KeepaliveService } from './keepalive.service';
 
 /**
  * GET /internal/keepalive — called by an external agent a couple of times a week to keep
- * free-tier resources from being paused. Publicly reachable but requires the
- * x-keepalive-secret header, and returns only per-resource ok flags (no data, no error text).
+ * free-tier resources from being paused. Intentionally public (no secret): it returns only
+ * per-resource ok flags, and KeepaliveService's cooldown caps how often it touches the
+ * resources, so repeated calls can't be used to burn quota or load the database.
  */
 @Controller('internal/keepalive')
 export class KeepaliveController {
-  constructor(
-    private readonly keepaliveService: KeepaliveService,
-    private readonly config: ConfigService,
-  ) {}
+  constructor(private readonly keepaliveService: KeepaliveService) {}
 
   @Get()
   @HttpCode(HttpStatus.OK)
-  async keepalive(@Headers('x-keepalive-secret') secret: string | undefined) {
-    this.verifySecret(secret);
-
-    const checks = await this.keepaliveService.run();
-    const ok = Object.values(checks).every((c) => c.ok);
-    const body = { ok, checks, timestamp: new Date().toISOString() };
-
+  async keepalive() {
+    const result = await this.keepaliveService.run();
     // 503 lets the calling agent detect and alert on a failed resource.
-    if (!ok) throw new ServiceUnavailableException(body);
-    return body;
-  }
-
-  private verifySecret(provided: string | undefined) {
-    const expected = this.config.get<string>('KEEPALIVE_SECRET');
-    // Fail closed: if the secret isn't configured, the endpoint is disabled.
-    if (!expected || !provided) throw new UnauthorizedException();
-
-    const a = Buffer.from(provided);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new UnauthorizedException();
+    if (!result.ok) throw new ServiceUnavailableException(result);
+    return result;
   }
 }
